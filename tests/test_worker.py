@@ -5,7 +5,7 @@ import re
 import signal
 import sys
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import msgpack
 import pytest
@@ -33,6 +33,20 @@ async def foobar(ctx):
 
 async def fails(ctx):
     raise TypeError('my type error')
+
+
+@pytest.mark.parametrize('error', [redis.exceptions.ConnectionError, asyncio.CancelledError])
+async def test_start_jobs_releases_slot_on_claim_error(error):
+    redis_pool = MagicMock(spec=ArqRedis)
+    pipe = redis_pool.pipeline.return_value.__aenter__.return_value
+    pipe.watch = AsyncMock(side_effect=error)
+    worker = Worker([foobar], redis_pool=redis_pool, max_jobs=1, handle_signals=False)
+
+    with pytest.raises(error):
+        await worker.start_jobs([b'job-1'])
+
+    assert worker.job_counter == 0
+    assert not worker.sem.locked()
 
 
 def test_no_jobs(test_redis_settings: RedisSettings, arq_redis: ArqRedis, loop, mocker):

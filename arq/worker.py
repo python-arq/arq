@@ -446,34 +446,35 @@ class Worker:
 
             self.job_counter = self.job_counter + 1
 
-            job_id = job_id_b.decode()
-            in_progress_key = in_progress_key_prefix + job_id
-            async with self.pool.pipeline(transaction=True) as pipe:
-                await pipe.watch(in_progress_key)
-                ongoing_exists = await pipe.exists(in_progress_key)
-                score = await pipe.zscore(self.queue_name, job_id)
-                if ongoing_exists or not score or score > timestamp_ms():
-                    # job already started elsewhere, or already finished and removed from queue
-                    # if score > ts_now,
-                    # it means probably the job was re-enqueued with a delay in another worker
-                    self.job_counter = self.job_counter - 1
-                    self.sem.release()
-                    logger.debug('job %s already running elsewhere', job_id)
-                    continue
+            task_started = False
+            try:
+                job_id = job_id_b.decode()
+                in_progress_key = in_progress_key_prefix + job_id
+                async with self.pool.pipeline(transaction=True) as pipe:
+                    await pipe.watch(in_progress_key)
+                    ongoing_exists = await pipe.exists(in_progress_key)
+                    score = await pipe.zscore(self.queue_name, job_id)
+                    if ongoing_exists or not score or score > timestamp_ms():
+                        # Another worker already started, finished, or delayed this job.
+                        logger.debug('job %s already running elsewhere', job_id)
+                        continue
 
-                pipe.multi()
-                pipe.psetex(in_progress_key, int(self.in_progress_timeout_s * 1000), b'1')
-                try:
-                    await pipe.execute()
-                except (ResponseError, WatchError):
-                    # job already started elsewhere since we got 'existing'
-                    self.job_counter = self.job_counter - 1
-                    self.sem.release()
-                    logger.debug('multi-exec error, job %s already started elsewhere', job_id)
-                else:
-                    t = self.loop.create_task(self.run_job(job_id, int(score)))
-                    t.add_done_callback(lambda _: self._release_sem_dec_counter_on_complete())
-                    self.tasks[job_id] = t
+                    pipe.multi()
+                    pipe.psetex(in_progress_key, int(self.in_progress_timeout_s * 1000), b'1')
+                    try:
+                        await pipe.execute()
+                    except (ResponseError, WatchError):
+                        logger.debug('multi-exec error, job %s already started elsewhere', job_id)
+                        continue
+
+                    task = self.loop.create_task(self.run_job(job_id, int(score)))
+                    task.add_done_callback(lambda _: self._release_sem_dec_counter_on_complete())
+                    task_started = True
+                    self.tasks[job_id] = task
+            finally:
+                # The task's completion callback inherits the slot only if it starts.
+                if not task_started:
+                    self._release_sem_dec_counter_on_complete()
 
     async def run_job(self, job_id: str, score: int) -> None:  # noqa: C901
         start_ms = timestamp_ms()
