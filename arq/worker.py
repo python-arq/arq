@@ -871,11 +871,13 @@ class Worker:
         if not self._pool:
             return
         await asyncio.gather(*self.tasks.values())
-        await self.pool.delete(self.health_check_key)
-        if self.on_shutdown:
-            await self.on_shutdown(self.ctx)
-        await self.pool.close(close_connection_pool=True)
-        self._pool = None
+        try:
+            await self.pool.delete(self.health_check_key)
+            if self.on_shutdown:
+                await self.on_shutdown(self.ctx)
+        finally:
+            await self.pool.close(close_connection_pool=True)
+            self._pool = None
 
     def __repr__(self) -> str:
         return (

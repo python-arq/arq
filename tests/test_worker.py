@@ -461,6 +461,26 @@ async def test_startup_shutdown(arq_redis: ArqRedis, worker):
     assert calls == ['startup', 'shutdown']
 
 
+async def test_close_disconnects_redis_when_shutdown_hook_raises(mocker):
+    redis_pool = mocker.Mock(spec=ArqRedis)
+    redis_pool.delete = mocker.AsyncMock()
+    error = RuntimeError('shutdown hook failed')
+    shutdown = mocker.AsyncMock(side_effect=error)
+    worker = Worker([foobar], redis_pool=redis_pool, on_shutdown=shutdown, handle_signals=False)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await worker.close()
+
+    assert exc_info.value is error
+    redis_pool.delete.assert_awaited_once_with(worker.health_check_key)
+    shutdown.assert_awaited_once_with(worker.ctx)
+    redis_pool.close.assert_awaited_once_with(close_connection_pool=True)
+
+    await worker.close()
+    redis_pool.close.assert_awaited_once()
+    shutdown.assert_awaited_once()
+
+
 class CustomError(RuntimeError):
     def extra(self):
         return {'x': 'y'}
