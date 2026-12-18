@@ -299,6 +299,11 @@ async def create_pool(
             return pool
 
 
+async def _close_redis_pool(redis: ArqRedis) -> None:
+    close = getattr(redis, 'aclose', redis.close)
+    await close(close_connection_pool=True)
+
+
 async def log_redis_info(redis: 'Redis[bytes]', log_func: Callable[[str], Any]) -> None:
     async with redis.pipeline(transaction=False) as pipe:
         pipe.info(section='Server')

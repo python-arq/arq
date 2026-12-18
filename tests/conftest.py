@@ -11,7 +11,7 @@ from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 from testcontainers.redis import RedisContainer
 
-from arq.connections import ArqRedis, RedisSettings, create_pool
+from arq.connections import ArqRedis, RedisSettings, _close_redis_pool, create_pool
 from arq.worker import Worker
 
 
@@ -58,7 +58,7 @@ async def arq_redis(test_redis_host: str, test_redis_port: int):
 
     yield redis_
 
-    await redis_.close(close_connection_pool=True)
+    await _close_redis_pool(redis_)
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ async def arq_redis_msgpack(test_redis_host: str, test_redis_port: int):
     )
     await redis_.flushall()
     yield redis_
-    await redis_.close(close_connection_pool=True)
+    await _close_redis_pool(redis_)
 
 
 @pytest.fixture
@@ -87,7 +87,7 @@ async def arq_redis_retry(test_redis_host: str, test_redis_port: int):
     )
     await redis_.flushall()
     yield redis_
-    await redis_.close(close_connection_pool=True)
+    await _close_redis_pool(redis_)
 
 
 @pytest.fixture
@@ -140,7 +140,7 @@ async def fix_create_pool(loop):
 
     yield create_pool_
 
-    await asyncio.gather(*[p.close(close_connection_pool=True) for p in pools])
+    await asyncio.gather(*[_close_redis_pool(p) for p in pools])
 
 
 @pytest.fixture(name='cancel_remaining_task')

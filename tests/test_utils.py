@@ -10,7 +10,7 @@ from redis.asyncio import ConnectionError, ResponseError
 
 import arq.typing
 import arq.utils
-from arq.connections import RedisSettings, log_redis_info
+from arq.connections import RedisSettings, _close_redis_pool, log_redis_info
 
 from .conftest import SetEnv
 
@@ -59,11 +59,11 @@ async def test_redis_success_log(test_redis_settings: RedisSettings, caplog, cre
     caplog.set_level(logging.INFO)
     pool = await create_pool(test_redis_settings)
     assert 'redis connection successful' not in [r.message for r in caplog.records]
-    await pool.close(close_connection_pool=True)
+    await _close_redis_pool(pool)
 
     pool = await create_pool(test_redis_settings, retry=1)
     assert 'redis connection successful' in [r.message for r in caplog.records]
-    await pool.close(close_connection_pool=True)
+    await _close_redis_pool(pool)
 
 
 async def test_redis_log(test_redis_settings: RedisSettings, create_pool):
