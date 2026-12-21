@@ -553,6 +553,31 @@ async def test_remain_keys_keep_results_forever(arq_redis: ArqRedis, worker):
     assert ttl_result == -1
 
 
+async def retry_always(ctx):
+    raise Retry()
+
+
+async def test_failed_job_no_result_in_function(arq_redis: ArqRedis, worker):
+    await arq_redis.enqueue_job('retry_always', _job_id='testing')
+    worker: Worker = worker(functions=[func(retry_always, keep_result=0, max_tries=2)])
+    await worker.main()
+    assert await arq_redis.exists('arq:result:testing') == 0
+
+
+async def test_failed_job_keep_result_forever_in_function(arq_redis: ArqRedis, worker):
+    await arq_redis.enqueue_job('retry_always', _job_id='testing')
+    worker: Worker = worker(functions=[func(retry_always, keep_result_forever=True, max_tries=2)], keep_result=0)
+    await worker.main()
+    assert await arq_redis.ttl('arq:result:testing') == -1
+
+
+async def test_failed_job_keep_result_forever_in_worker(arq_redis: ArqRedis, worker):
+    await arq_redis.enqueue_job('retry_always', _job_id='testing')
+    worker: Worker = worker(functions=[func(retry_always, max_tries=2)], keep_result_forever=True)
+    await worker.main()
+    assert await arq_redis.ttl('arq:result:testing') == -1
+
+
 async def test_run_check_passes(arq_redis: ArqRedis, worker):
     await arq_redis.enqueue_job('foobar')
     await arq_redis.enqueue_job('foobar')
