@@ -7,6 +7,16 @@ from typing import Optional, Union
 from .typing import WEEKDAYS, OptionType, SecondsTimedelta, WeekdayOptionType, WorkerCoroutine
 from .utils import import_string, to_seconds
 
+VALID_VALUES = {
+    'month': range(1, 13),
+    'day': range(1, 32),
+    'weekday': range(7),
+    'hour': range(24),
+    'minute': range(60),
+    'second': range(60),
+    'microsecond': range(1_000_000),
+}
+
 
 @dataclass
 class Options:
@@ -87,6 +97,15 @@ def _get_next_dt(dt_: datetime, options: Options) -> Optional[datetime]:  # noqa
                     raise RuntimeError(field)
                 return dt_ + timedelta(microseconds=options.microsecond - dt_.microsecond)
     return None
+
+
+def _check_can_match(**options: Union[OptionType, WeekdayOptionType]) -> None:
+    for field, value in options.items():
+        if value is None or isinstance(value, str):
+            continue
+        values = value if isinstance(value, (set, list, tuple)) else (value,)
+        if not any(v in VALID_VALUES[field] for v in values):
+            raise ValueError(f'cron job will never match {field}={value!r}')
 
 
 @dataclass
@@ -177,6 +196,9 @@ def cron(
 
     if not inspect.iscoroutinefunction(coroutine_):
         raise RuntimeError(f'{coroutine_} is not a coroutine function')
+    _check_can_match(
+        month=month, day=day, weekday=weekday, hour=hour, minute=minute, second=second, microsecond=microsecond
+    )
     timeout = to_seconds(timeout)
     keep_result = to_seconds(keep_result)
 
