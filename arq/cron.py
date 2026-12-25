@@ -1,11 +1,22 @@
+import calendar
 import dataclasses
 import inspect
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from .typing import WEEKDAYS, OptionType, SecondsTimedelta, WeekdayOptionType, WorkerCoroutine
 from .utils import import_string, to_seconds
+
+VALID_VALUES = {
+    'month': range(1, 13),
+    'day': range(1, 32),
+    'weekday': range(7),
+    'hour': range(24),
+    'minute': range(60),
+    'second': range(60),
+    'microsecond': range(1_000_000),
+}
 
 
 @dataclass
@@ -33,6 +44,9 @@ def next_cron(
     """
     Find the next datetime matching the given parameters.
     """
+    _check_can_match(
+        month=month, day=day, weekday=weekday, hour=hour, minute=minute, second=second, microsecond=microsecond
+    )
     dt = previous_dt + timedelta(seconds=1)
     if isinstance(weekday, str):
         weekday = WEEKDAYS.index(weekday.lower())
@@ -87,6 +101,23 @@ def _get_next_dt(dt_: datetime, options: Options) -> Optional[datetime]:  # noqa
                     raise RuntimeError(field)
                 return dt_ + timedelta(microseconds=options.microsecond - dt_.microsecond)
     return None
+
+
+def _check_can_match(**options: Any) -> None:
+    matching = {}
+    for field, value in options.items():
+        if value is None or (field == 'weekday' and isinstance(value, str) and value.lower() in WEEKDAYS):
+            continue
+        values = value if isinstance(value, (set, list, tuple)) else (value,)
+        matching[field] = [v for v in values if v in VALID_VALUES[field]]
+        if not matching[field]:
+            raise ValueError(f'cron job will never match {field}={value!r}')
+
+    if 'month' in matching and 'day' in matching:
+        # 2000 is a leap year, so February 29th is fine
+        longest_month = max(calendar.monthrange(2000, month)[1] for month in matching['month'])
+        if min(matching['day']) > longest_month:
+            raise ValueError(f'cron job will never match month={options["month"]!r} and day={options["day"]!r}')
 
 
 @dataclass
@@ -177,6 +208,9 @@ def cron(
 
     if not inspect.iscoroutinefunction(coroutine_):
         raise RuntimeError(f'{coroutine_} is not a coroutine function')
+    _check_can_match(
+        month=month, day=day, weekday=weekday, hour=hour, minute=minute, second=second, microsecond=microsecond
+    )
     timeout = to_seconds(timeout)
     keep_result = to_seconds(keep_result)
 

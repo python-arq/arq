@@ -102,6 +102,45 @@ def test_next_cron(previous, expected, kwargs):
     print(f'{diff.total_seconds() * 1000:0.3f}ms')
 
 
+@pytest.mark.parametrize(
+    'kwargs',
+    [
+        dict(month=13),
+        dict(day=0),
+        dict(weekday=7),
+        dict(weekday={'mon'}),
+        dict(hour=24),
+        dict(minute=60),
+        dict(minute={60, 61}),
+        dict(minute=set()),
+        dict(second=-1),
+        dict(microsecond=1_000_000),
+        dict(weekday='monday'),
+        dict(minute='30'),
+        dict(month=2, day=30),
+        dict(month={4, 6}, day=31),
+        dict(month={2, 13}, day={30, 31}),
+    ],
+)
+def test_cron_value_never_matches(kwargs):
+    with pytest.raises(ValueError, match='will never match'):
+        cron(foobar, **kwargs)
+    with pytest.raises(ValueError, match='will never match'):
+        next_cron(datetime(2016, 6, 1, 12, 10, 10, tzinfo=tz), **kwargs)
+
+
+def test_cron_some_values_match():
+    job = cron(foobar, minute={30, 60})
+    job.calculate_next(datetime(2016, 6, 1, 12, 10, 10, tzinfo=tz))
+    assert job.next_run == datetime(2016, 6, 1, 12, 30, 0, microsecond=123_456, tzinfo=tz)
+
+
+def test_cron_leap_day():
+    job = cron(foobar, month=2, day={29, 30}, hour=0, minute=0)
+    job.calculate_next(datetime(2016, 6, 1, 12, 10, 10, tzinfo=tz))
+    assert job.next_run == datetime(2020, 2, 29, 0, 0, 0, microsecond=123_456, tzinfo=tz)
+
+
 def test_next_cron_preserves_tzinfo():
     previous = datetime.fromisoformat('2016-06-01T12:10:10+02:00')
     assert previous.tzinfo is not None
