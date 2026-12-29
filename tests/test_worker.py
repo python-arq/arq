@@ -887,6 +887,23 @@ async def test_abort_job_which_is_not_in_queue(arq_redis: ArqRedis):
     assert await job.abort() is False
 
 
+async def test_enqueue_after_missing_job_abort(arq_redis: ArqRedis, worker):
+    assert await Job('reused', arq_redis).abort() is False
+
+    job = await arq_redis.enqueue_job('foobar', _job_id='reused')
+    w = worker(functions=[foobar], allow_abort_jobs=True)
+    await w.main()
+    assert await job.result() == 42
+
+
+async def test_duplicate_enqueue_preserves_pending_abort(arq_redis: ArqRedis):
+    job = await arq_redis.enqueue_job('foobar', _job_id='busy')
+    await arq_redis.zadd(abort_jobs_ss, {job.job_id: 123})
+
+    assert await arq_redis.enqueue_job('foobar', _job_id='busy') is None
+    assert await arq_redis.zscore(abort_jobs_ss, job.job_id) == 123
+
+
 async def test_abort_job_before(arq_redis: ArqRedis, worker, caplog, loop):
     async def longfunc(ctx):
         await asyncio.sleep(3600)
