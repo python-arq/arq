@@ -12,8 +12,8 @@ import pytest
 from dirty_equals import IsInt, IsNow
 
 from arq.connections import ArqRedis, RedisSettings
-from arq.constants import default_queue_name
-from arq.jobs import Job, JobDef, SerializationError
+from arq.constants import default_queue_name, job_key_prefix
+from arq.jobs import DeserializationError, Job, JobDef, SerializationError
 from arq.utils import timestamp_ms
 from arq.worker import Retry, Worker, func
 
@@ -281,6 +281,36 @@ async def test_get_jobs(arq_redis: ArqRedis):
     assert isinstance(jobs[0], JobDef)
     assert isinstance(jobs[1], JobDef)
     assert isinstance(jobs[2], JobDef)
+
+
+async def test_queued_jobs_skips_expired_payloads(arq_redis_msgpack: ArqRedis):
+    redis = arq_redis_msgpack
+    for i in range(3):
+        await redis.enqueue_job('foo', i, _job_id=str(i), _queue_name='reports', _defer_by=3 - i)
+    # The job key expires independently of its sorted-set entry.
+    await redis.delete(job_key_prefix + '1')
+
+    jobs = await redis.queued_jobs(queue_name='reports')
+    assert [(j.job_id, j.args[0]) for j in jobs] == [('2', 2), ('0', 0)]
+    assert jobs[0].score < jobs[1].score
+    assert await redis.zcard('reports') == 3
+
+    await redis.delete(job_key_prefix + '0', job_key_prefix + '2')
+    assert await redis.queued_jobs(queue_name='reports') == []
+
+
+async def test_queued_jobs_with_one_connection(arq_redis: ArqRedis):
+    arq_redis.connection_pool.max_connections = 1
+    for i in range(3):
+        await arq_redis.enqueue_job('foo', _job_id=str(i), _defer_by=i)
+    assert [j.job_id for j in await arq_redis.queued_jobs()] == ['0', '1', '2']
+
+
+async def test_queued_jobs_does_not_hide_broken_payloads(arq_redis: ArqRedis):
+    await arq_redis.enqueue_job('foo', _job_id='broken')
+    await arq_redis.set(job_key_prefix + 'broken', b'')
+    with pytest.raises(DeserializationError):
+        await arq_redis.queued_jobs()
 
 
 async def test_enqueue_multiple(arq_redis: ArqRedis, caplog):

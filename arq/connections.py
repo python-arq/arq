@@ -197,24 +197,30 @@ class ArqRedis(BaseRedis):
         results = await asyncio.gather(*[self._get_job_result(k) for k in keys])
         return sorted(results, key=attrgetter('enqueue_time'))
 
-    async def _get_job_def(self, job_id: bytes, score: int) -> JobDef:
-        key = job_key_prefix + job_id.decode()
-        v = await self.get(key)
-        if v is None:
-            raise RuntimeError(f'job "{key}" not found')
-        jd = deserialize_job(v, deserializer=self.job_deserializer)
-        jd.score = score
-        jd.job_id = job_id.decode()
-        return jd
-
     async def queued_jobs(self, *, queue_name: Optional[str] = None) -> list[JobDef]:
         """
-        Get information about queued, mostly useful when testing.
+        Return jobs in queue order, skipping payloads that expired or were removed after the queue was read.
         """
         if queue_name is None:
             queue_name = self.default_queue_name
         jobs = await self.zrange(queue_name, withscores=True, start=0, end=-1)
-        return await asyncio.gather(*[self._get_job_def(job_id, int(score)) for job_id, score in jobs])
+        results = []
+        # Bound the outstanding reads without taking one connection per queued job.
+        batch_size = 1000
+        for start in range(0, len(jobs), batch_size):
+            batch = jobs[start : start + batch_size]
+            async with self.pipeline(transaction=False) as pipe:
+                for job_id, _ in batch:
+                    pipe.get(job_key_prefix + job_id.decode())
+                payloads = await pipe.execute()
+            for (job_id, score), payload in zip(batch, payloads):
+                if payload is None:
+                    continue
+                job = deserialize_job(payload, deserializer=self.job_deserializer)
+                job.score = int(score)
+                job.job_id = job_id.decode()
+                results.append(job)
+        return results
 
 
 async def create_pool(
