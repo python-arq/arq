@@ -228,6 +228,22 @@ def test_settings_plain():
     }
 
 
+@pytest.mark.parametrize('scheme', ['redis', 'rediss'])
+def test_settings_from_dsn_encoded_credentials(scheme):
+    userinfo = 'a%40b:%23%2F%3F+%252F'
+    settings = RedisSettings.from_dsn(f'{scheme}://{userinfo}@localhost:6380/2')
+    assert settings.username == 'a@b'
+    assert settings.password == '#/?+%2F'
+    assert settings.database == 2
+
+
+def test_settings_from_dsn_empty_username():
+    userinfo = ':%40'
+    settings = RedisSettings.from_dsn(f'redis://{userinfo}@localhost')
+    assert settings.username == ''
+    assert settings.password == '@'
+
+
 def test_settings_from_socket_dsn():
     settings = RedisSettings.from_dsn('unix:///run/redis/redis.sock')
     # insert_assert(asdict(settings))
