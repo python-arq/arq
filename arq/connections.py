@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union, cast
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from uuid import uuid4
 
 from redis.asyncio import ConnectionPool, Redis
@@ -70,8 +70,8 @@ class RedisSettings:
             host=conf.hostname or 'localhost',
             port=conf.port or 6379,
             ssl=conf.scheme == 'rediss',
-            username=conf.username,
-            password=conf.password,
+            username=unquote(conf.username) if conf.username is not None else None,
+            password=unquote(conf.password) if conf.password is not None else None,
             database=database,
             unix_socket_path=conf.path if conf.scheme == 'unix' else None,
         )
